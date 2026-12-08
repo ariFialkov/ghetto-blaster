@@ -66,19 +66,10 @@ Add `?t=60` to the URL to shorten match time limits while testing.
 
 ## Money: the Rollerz SDK
 
-Every match is one Rollerz round; all the math runs on the Rollerz server. Each mode plays the engine that fits it:
+Every match is one Rollerz **Single Shot** round on the `ragency` preset; all the math runs on the Rollerz server.
 
-- **Free For All, Gun Game**: **Single Shot** on the `ragency` preset. The round lands in one band of a payout ladder.
-- **Team Deathmatch**: **Pick One** on the `coin` preset. The player backs their own crew (`option1` = crew 0,
-  `option2` = crew 1) at fixed odds (1.9x on coin), and the round says whether that crew is drawn (`hit`). A WIN pays
-  stake x odds, a LOSS pays nothing, and the Director never lets the match end in a draw.
-
-The SDK runs one engine per page load, so picking a mode on the other engine reloads the page (`?gbmode=<mode>`, the
-launch parameters kept) and opens straight in that mode's lobby. A round left open is settled on the engine it was
-played on, before anything else.
-
-1. **Lobby**: the player picks a stake (the amounts the session offers) and presses BET. `sdk.play(stake, { choice })`
-   decides the round and its exact win (`totalWinAmount`).
+1. **Lobby**: the player picks a stake (the amounts the session offers) and presses BET. `sdk.play(stake)` decides the
+   round: the band it landed in and its exact win (`totalWinAmount` = stake x multiple).
 2. **The purse** (`src/game/purse.js`): a per-match prize table built around that round. Free For All and Gun Game pay
    by placing (1st 2x-49.98x, 2nd 1.2-1.5x, 3rd 1x, a few places under 1x, the rest 0); Team Deathmatch has a WIN and
    a LOSS price. The finish the round landed on pays exactly the round's win, and the Director steers the match there.
@@ -89,7 +80,7 @@ played on, before anything else.
 
 The SDK and Ragency load from `VITE_ROLLERZ_URL` (`.env`: the testing server, which the beta platform uses). For a
 production build: `VITE_ROLLERZ_URL=https://prod.rollerz.dev npm run build`. On the testing server a TEST OUTCOMES panel
-appears in the lobby to force an outcome (a band, or WIN / LOSE in Team Deathmatch); production never offers it. The wrapper is `src/net/rollerz.js`.
+appears in the lobby to force a band; production never offers it. The wrapper is `src/net/rollerz.js`.
 
 ## Layout
 

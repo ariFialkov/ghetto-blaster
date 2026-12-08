@@ -1,12 +1,11 @@
 // The purse: what each finish of a match pays, drawn fresh for every match from the round the SDK played.
 //
-// The Rollerz engine decides the round before the match starts, and the purse is built around it so the
-// predetermined win is what one finish pays; the Director then steers the match to that finish:
-//   - Free For All / Gun Game (Single Shot): the round lands in one band of the preset's ladder and pays an exact win
-//     (stake x multiple). By placing: 1st pays big (2x and up), 2nd 1.2-1.5x, 3rd 1x, a few places below the podium
-//     get something back (under 1x), the rest nothing.
-//   - Team Deathmatch (Pick One): the player backs their crew at fixed odds and the round says whether it is drawn.
-//     A WIN pays stake x odds, a LOSS (a draw counts as one, and the Director never lets it come to one) pays nothing.
+// The Rollerz Single Shot engine decides the round before the match starts: it lands in one band of the preset's
+// ladder and pays an exact win (stake x multiple). The purse is built around that result so the predetermined win is
+// what one finish pays, and the Director then steers the match to that finish:
+//   - Free For All / Gun Game, by placing: 1st pays big (2x and up), 2nd 1.2-1.5x, 3rd 1x, a few places below the
+//     podium get something back (under 1x), the rest nothing.
+//   - Team Deathmatch: a WIN price (1x and up) and a LOSS price (under 1x).
 // Every amount is a whole number in minor units, like every SDK amount. The finish the round landed on pays exactly
 // the round's win; the other finishes pay their band's multiple with the same small spread the engine uses.
 
@@ -18,29 +17,20 @@ const RAGENCY_PROBS = [0.0622, 0.05, 0.12, 0.2356, 0.25, 0.17, 0.07, 0.03, 0.008
 export const tierOf = (payout) => (payout >= 2 ? 'first' : payout > 1 ? 'second' : payout === 1 ? 'third' : payout > 0 ? 'cons' : 'zero');
 
 /** The ranges the lobby shows before the stake is placed (from the ladder the session plays). */
-export function purseRanges(mode, { ladder = RAGENCY_LADDER, odds = null } = {}) {
+export function purseRanges(mode, ladder = RAGENCY_LADDER) {
   const x = (v) => `${+v.toFixed(2)}x`, of = (t) => ladder.filter((p) => tierOf(p) === t);
   const span = (a) => (!a.length ? '-' : a.length === 1 ? x(a[0]) : `${x(Math.min(...a))}-${x(Math.max(...a))}`);
-  if (mode.teams) return [['WIN', odds ? x(odds) : '-'], ['LOSS', '0x']];
+  if (mode.teams) return [['WIN', span(ladder.filter((p) => p >= 1))], ['LOSS', span(ladder.filter((p) => p < 1))]];
   return [['1ST', span(of('first'))], ['2ND', span(of('second'))], ['3RD', span(of('third'))], ['4TH+', span(of('cons').concat(of('zero')))]];
 }
 
 /**
  * Build the purse for a match.
- * round: the SDK's round, win = its totalWinAmount
- *   Single Shot (ranked modes): { stake, win, band, ladder?, probs? } (band = result.data.band)
- *   Pick One (Team Deathmatch): { stake, win, hit, odds }
+ * round: { stake, win, band, ladder?, probs? } (win = the SDK's totalWinAmount, band = result.data.band)
  * n: everyone in the match, humans: 1 or 2 (split screen: the result is the better-placed player's)
  * rng: the match's RNG (anything with next())
  */
 export function buildPurse({ round, mode, n, humans = 1, rng }) {
-  if (mode.teams) {
-    if (typeof round.hit !== 'boolean' || !(round.odds > 0)) throw new Error('purse: a team match needs a Pick One round');
-    const playerWins = round.hit;
-    // a hit pays the round's own win; a miss shows what the hit would have paid (the engine pays amount x odds)
-    const win = { amount: playerWins ? round.win : Math.round(round.stake * round.odds) }, loss = { amount: playerWins ? 0 : round.win };
-    return { kind: 'team', stake: round.stake, odds: round.odds, win: round.win, playerWins, prices: { win, loss }, force: { playerWins } };
-  }
   const ladder = round.ladder && round.ladder.length ? round.ladder : RAGENCY_LADDER;
   const probs = round.probs && round.probs.length === ladder.length ? round.probs : ladder === RAGENCY_LADDER ? RAGENCY_PROBS : ladder.map(() => 1);
   const stake = round.stake, b = round.band, target = ladder[b];
@@ -51,6 +41,13 @@ export function buildPurse({ round, mode, n, humans = 1, rng }) {
   const amountFor = (i, isTarget) => (isTarget ? round.win : ladder[i] === 0 ? 0 : Math.round(stake * ladder[i] * (1 + (rand() * 0.038 - 0.018))));
   const bandsOf = (t) => ladder.map((p, i) => [p, i]).filter(([p]) => tierOf(p) === t).map(([, i]) => i);
 
+  if (mode.teams) {
+    const playerWins = target >= 1;
+    const winIdx = ladder.map((p, i) => i).filter((i) => ladder[i] >= 1), lossIdx = ladder.map((p, i) => i).filter((i) => ladder[i] < 1);
+    const wb = playerWins ? b : pick(winIdx), lb = playerWins ? pick(lossIdx) : b;
+    const win = { band: wb, amount: amountFor(wb, playerWins) }, loss = { band: lb, amount: amountFor(lb, !playerWins) };
+    return { kind: 'team', stake, band: b, win: round.win, playerWins, prices: { win, loss }, force: { playerWins } };
+  }
 
   // ranked: places 1..n
   const top = n - humans + 1; // split screen: the better-placed player can finish no lower than this

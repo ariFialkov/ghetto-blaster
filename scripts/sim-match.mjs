@@ -18,8 +18,7 @@ const { buildPurse, purseFinal, RAGENCY_LADDER } = await import('../src/game/pur
 const { RNG } = await import('../src/core/rng.js');
 
 // --split: two human players (split screen), both driven by bot brains; the bet result is the better of the two
-// --purse: every match plays a round and must pay exactly its win: Single Shot (bands cycled over the ragency ladder)
-//          in the ranked modes, Pick One (hit / miss alternating, coin odds) in team deathmatch
+// --purse: every match plays a Single Shot round (bands cycled over the ragency ladder) and must pay exactly its win
 // --idle: the player(s) stand still and never fire (what settling a quit match does)
 const SPLIT = process.argv.includes('--split'), PURSE = process.argv.includes('--purse'), IDLE = process.argv.includes('--idle');
 const argv = process.argv.filter((a) => !a.startsWith('--'));
@@ -41,9 +40,8 @@ for (let s = 0; s < seeds; s++) { if (ONLY >= 0 && s !== ONLY) continue;
   const p = m.player;
   let round = null, purse = null;
   if (PURSE) {
-    const stake = [100, 200, 500, 1000][s % 4];
-    if (MODES[modeId].teams) { const hit = s % 2 === 0; round = { stake, hit, odds: 1.9, win: hit ? Math.round(stake * 1.9) : 0, band: hit ? 'hit' : 'miss' }; }
-    else { const band = s % RAGENCY_LADDER.length; round = { stake, band, win: Math.round(stake * RAGENCY_LADDER[band] * (1 + ((s * 37) % 40 - 18) / 1000)), ladder: RAGENCY_LADDER }; }
+    const band = s % RAGENCY_LADDER.length, stake = [100, 200, 500, 1000][s % 4];
+    round = { stake, band, win: Math.round(stake * RAGENCY_LADDER[band] * (1 + ((s * 37) % 40 - 18) / 1000)), ladder: RAGENCY_LADDER };
     purse = buildPurse({ round, mode: m.mode, n: m.actors.length, humans: m.players.length, rng: new RNG(seed ^ 0x51ed) });
     m.setOutcome(purse);
   }
@@ -60,7 +58,7 @@ for (let s = 0; s < seeds; s++) { if (ONLY >= 0 && s !== ONLY) continue;
   const r = m.endResult; if (!r) { console.log(`seed ${seed} ${mapId}: DID NOT END`); fails++; continue; }
   let ok = modeId === 'tdm' ? (r.win === plan.playerWins && !r.draw) : (r.place === plan.placement);
   let paid = '';
-  if (purse) { const f = purseFinal(purse, r); if (f.amount !== round.win) ok = false; paid = ` | ${MODES[modeId].teams ? round.band : `band ${round.band}`} pays ${f.label} ${f.amount}/${round.win}`; }
+  if (purse) { const f = purseFinal(purse, r); if (f.amount !== round.win) ok = false; paid = ` | band ${round.band} pays ${f.label} ${f.amount}/${round.win}`; }
   if (!ok) fails++;
   const rank = r.rank.map((a) => `${a.name}:${modeId === 'gungame' ? a.gunGameIndex : a.kills}/${a.deaths}`).slice(0, 6).join(' ');
   console.log(`${ok ? 'OK  ' : 'FAIL'} seed=${seed} ${mapId.padEnd(9)} ${planStr.padEnd(38)} -> ${modeId === 'tdm' ? `score ${m.teamScore[p.team]}-${m.teamScore[1 - p.team]} (${r.win ? 'WIN' : r.draw ? 'DRAW' : 'LOSS'})` : `place ${r.place}${r.places && r.places.length > 1 ? ` (P1 #${r.places[0]}, P2 #${r.places[1]})` : ""}`} | player K/D ${p.kills}/${p.deaths} | elapsed ${m.elapsed.toFixed(0)}s | streaks ${streakUses} | fate ${m.director.log.filter((l) => l.startsWith('fate')).length} rig ${m.director.log.filter((l) => l.startsWith('rig')).length} | ${(Date.now() - t0)}ms${paid}`);

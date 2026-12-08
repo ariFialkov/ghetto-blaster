@@ -16,7 +16,7 @@ import { PadNav } from './ui/padnav.js';
 import { loadModels } from './game/models.js';
 import { btn, padLabel } from './ui/padglyphs.js';
 import { SplitPause, SplitLoadout, NavRepeat, padNav as padMenuEv } from './ui/splitpause.js';
-import { bank, engineFor, startEngine } from './net/rollerz.js';
+import { bank } from './net/rollerz.js';
 import { buildPurse, purseNow, purseFinal, purseRanges, multText } from './game/purse.js';
 
 const $ = (id) => document.getElementById(id);
@@ -41,9 +41,6 @@ if (!save.settings2) save.settings2 = { sensitivity: 1, padSensitivity: settings
 const params = new URLSearchParams(location.search);
 const DEBUG_TIME = params.has('t') ? Math.max(20, +params.get('t')) : 0; // ?t=60 shortens matches for testing
 const FORCE_MAP = MAPS.some((m) => m.id === params.get('map')) ? params.get('map') : null; // ?map=kowloon
-// ?gbmode=tdm: the page was reloaded to play that mode on its own math engine (see switchTo); straight to its lobby
-const RELOAD_MODE = MODES[params.get('gbmode')] || null;
-bank.useEngine(startEngine(RELOAD_MODE ? engineFor(RELOAD_MODE) : null));
 const app = { state: 'boot', mapData: null, mapId: null, match: null, cin: null, mode: null, stake: null, lobby: null, pick: null, lobbyTimers: [] };
 // 2-player split screen (desktop only), remembered between sessions
 const splitOn = () => !input.mobile && !!save.split && !!splitAssignment(); // needs at least one controller
@@ -135,23 +132,8 @@ for (const src of MODE_ARTS) { const im = new Image(); im.src = src; } // warm t
 // ---------------- modes ----------------
 function enterModes() {
   app.state = 'modes'; initAudio(); sfx('ui');
-  UI.showModes(MODE_ARTS, walletText(), (mode) => chooseMode(mode));
+  UI.showModes(MODE_ARTS, walletText(), (mode) => enterLobby(mode));
   if (!input.mobile) UI.playersToggle(save.split ? 2 : 1, (n) => { save.split = n === 2; persist(); sfx('click'); }, splitAssignment);
-}
-
-/** Team Deathmatch plays on Pick One, the other modes on Single Shot, and the SDK runs one engine per page load:
- *  a mode on the other engine reloads the page into it (launch parameters kept) and opens straight in its lobby. */
-function chooseMode(mode) {
-  if (bank.plays(mode) || bank.useEngine(engineFor(mode))) { enterLobby(mode); return; }
-  if (bank.unsettled) { enterLobby(mode); return; } // the last match is still being settled here: its lobby says so
-  switchTo(mode);
-}
-function switchTo(mode) {
-  app.state = 'switching'; UI.hideModes(); document.body.classList.remove('in-lobby');
-  if (app.lobby) UI.lobbyStatus('OPENING THE TABLE…');
-  toast(`OPENING ${mode.name}…`);
-  const url = new URL(location.href); url.searchParams.set('gbmode', mode.id);
-  setTimeout(() => location.replace(url.toString()), 150);
 }
 
 // ---------------- lobby ----------------
@@ -200,23 +182,21 @@ function renderStake() {
   if (L.round) { UI.lobbyStake({ state: 'placed', stake: L.round.stake, purse: app.match && app.match.purse, balance: bank.balance, format: fmt }); return; }
   if (bank.status === 'error') { UI.lobbyStake({ state: 'error', error: bank.error.message, onRetry: bank.error.stop ? null : () => connectBank() }); return; }
   if (!bank.ready) { UI.lobbyStake({ state: 'connecting' }); return; }
-  if (!bank.plays(app.mode)) { if (!L.placing && !L.round) switchTo(app.mode); return; } // a match settled on the other engine first
   const stakes = bank.stakes(); if (!stakes.includes(app.stake)) app.stake = stakes.includes(save.lastStake) ? save.lastStake : bank.defaultStake();
-  UI.lobbyStake({ state: L.placing ? 'placing' : 'pick', stakes, stake: app.stake, balance: bank.balance, format: fmt, ranges: purseRanges(app.mode, { ladder: bank.ladder() || undefined, odds: bank.odds() }), mode: app.mode, error: L.error,
+  UI.lobbyStake({ state: L.placing ? 'placing' : 'pick', stakes, stake: app.stake, balance: bank.balance, format: fmt, ranges: purseRanges(app.mode, bank.ladder() || undefined), mode: app.mode, error: L.error,
     onPick: (a) => { app.stake = a; save.lastStake = a; persist(); renderStake(); }, onBet: () => placeStake() });
 }
 /** BET: the round is played now (the stake leaves the balance), its purse is drawn and the Director planned to land it. */
 async function placeStake() {
-  const L = app.lobby, m = app.match; if (!L || L.placing || L.round || !m || !bank.ready || !bank.plays(m.mode)) return;
+  const L = app.lobby, m = app.match; if (!L || L.placing || L.round || !m || !bank.ready) return;
   L.placing = true; L.error = null; UI.lobbyCancelable(false); renderStake();
   try {
-    // Team Deathmatch: the player backs their own crew (option1 = team 0, option2 = team 1)
-    const round = await bank.play(app.stake, m.mode.teams ? `option${m.player.team + 1}` : undefined);
+    const round = await bank.play(app.stake);
     try {
       const purse = buildPurse({ round, mode: m.mode, n: m.actors.length, humans: m.players.length, rng: new RNG(app.seed ^ 0x51ed) });
       m.setOutcome(purse); m.round = round;
     } catch (err) { // can't happen with this game's lobbies; never leave a round open if it does
-      console.error(err); bank.log('error', 'purse_failed', { round_id: round.roundId, message: String(err.message) });
+      console.error(err); bank.log('error', 'purse_failed', { band: round.band, message: String(err.message) });
       L.placing = false; L.error = 'This match could not be set up, so its round was settled straight away. Check your balance and try again.';
       await bank.collect(round).catch(() => {}); UI.lobbyCancelable(true); renderStake(); return;
     }
@@ -492,10 +472,4 @@ window.addEventListener('pointerdown', () => initAudio(), { once: true });
 window.__gb = { app, engine, input, hud, save, padNav, sp, bank, get hud2() { return hud2; } };
 // generated 3D models load before the first scene is built; on failure the procedural box models are used
 connectBank();
-loadModels('./', { lowTextures: settings.quality === 'low' }).catch((e) => console.warn('models unavailable, using procedural models', e)).finally(async () => {
-  await enterTitle(); updatePadPrompts();
-  if (RELOAD_MODE) { // reloaded for this mode's engine: drop the marker (a later reload opens the title) and go on to its lobby
-    const url = new URL(location.href); url.searchParams.delete('gbmode'); history.replaceState(history.state, '', url.toString());
-    enterLobby(RELOAD_MODE);
-  }
-});
+loadModels('./', { lowTextures: settings.quality === 'low' }).catch((e) => console.warn('models unavailable, using procedural models', e)).finally(() => { enterTitle(); updatePadPrompts(); });
