@@ -4,7 +4,7 @@ import '@fontsource/anton/400.css';
 import { Engine } from './core/engine.js';
 import { Input, splitAssignment } from './core/input.js';
 import { RNG, hashString, damp } from './core/rng.js';
-import { initAudio, setVolume, sfx } from './audio/sfx.js';
+import { initAudio, setVolume, setMuted, sfx } from './audio/sfx.js';
 import { MAPS, loadMap } from './maps/index.js';
 import { Match } from './game/match.js';
 import { MODES } from './game/modes.js';
@@ -16,6 +16,8 @@ import { PadNav } from './ui/padnav.js';
 import { loadModels } from './game/models.js';
 import { btn, padLabel } from './ui/padglyphs.js';
 import { SplitPause, SplitLoadout, NavRepeat, padNav as padMenuEv } from './ui/splitpause.js';
+import { bank } from './net/rollerz.js';
+import { buildPurse, purseNow, purseFinal, purseRanges, multText } from './game/purse.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('gl');
@@ -39,10 +41,29 @@ if (!save.settings2) save.settings2 = { sensitivity: 1, padSensitivity: settings
 const params = new URLSearchParams(location.search);
 const DEBUG_TIME = params.has('t') ? Math.max(20, +params.get('t')) : 0; // ?t=60 shortens matches for testing
 const FORCE_MAP = MAPS.some((m) => m.id === params.get('map')) ? params.get('map') : null; // ?map=kowloon
-const app = { state: 'boot', mapData: null, mapId: null, match: null, cin: null, mode: null, bet: 0, pick: null, lobbyTimers: [] };
+const app = { state: 'boot', mapData: null, mapId: null, match: null, cin: null, mode: null, stake: null, lobby: null, pick: null, lobbyTimers: [] };
 // 2-player split screen (desktop only), remembered between sessions
 const splitOn = () => !input.mobile && !!save.split && !!splitAssignment(); // needs at least one controller
 if (input.mobile) document.body.classList.add('mobile');
+
+// ---------------- money: the Rollerz session ----------------
+// Every match is one Single Shot round: the stake goes in at the lobby, the round decides what the match pays, the
+// Director plays it out, and the win is collected on the results screen. See net/rollerz.js and game/purse.js.
+let platformMuted = false;
+const fmt = (a) => bank.format(a);
+const walletText = () => (bank.ready ? `BALANCE ${fmt(bank.balance)}` : bank.status === 'error' ? (bank.error && bank.error.stop ? 'OFFLINE' : 'OFFLINE · TAP TO RETRY') : 'CONNECTING…');
+function connectBank() {
+  return bank.connect({ onMute: (m) => { platformMuted = m; setMuted(m || app.state === 'settling'); }, onClose: () => setMuted(true) })
+    .then(() => { if (bank.recovered) { toast(bank.recovered.amount ? `LAST MATCH SETTLED · +${fmt(bank.recovered.amount)}` : 'LAST MATCH SETTLED'); bank.recovered = null; } })
+    .catch((e) => { if (e && e.stop) showStop(e); });
+}
+bank.on(() => { UI.setWallet(walletText()); if (app.state === 'lobby') renderStake(); });
+/** The session is over (or can't go on): say why, and offer the way back to the platform's lobby. */
+function showStop(info) {
+  const lobby = !!(info.lobbyUrl || (bank.sdk && bank.ready && bank.sdk.getSessionContext().lobbyUrl));
+  UI.openDialog('CAN\'T CONTINUE', `<p class="stop-msg">${info.message}</p>${lobby ? '<button class="menu-btn primary" id="stop-lobby">BACK TO LOBBY</button>' : ''}`, () => showStop(info));
+  const b = $('stop-lobby'); if (b) b.onclick = () => bank.exitToLobby(info);
+}
 
 // ---------------- PWA ----------------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') { window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {})); }
@@ -84,7 +105,7 @@ async function enterTitle(mapId = null) {
   app.match.goLive();
   engine.warmup();
   cinIndex = 0; cinT = 0; setupCinematicShot();
-  UI.showTitle(app.mapData.def.name, save.wallet);
+  UI.showTitle(app.mapData.def.name, walletText());
   engine.start();
 }
 function setupCinematicShot() {
@@ -111,7 +132,7 @@ for (const src of MODE_ARTS) { const im = new Image(); im.src = src; } // warm t
 // ---------------- modes ----------------
 function enterModes() {
   app.state = 'modes'; initAudio(); sfx('ui');
-  UI.showModes(MODE_ARTS, save.wallet, (mode) => enterLobby(mode));
+  UI.showModes(MODE_ARTS, walletText(), (mode) => enterLobby(mode));
   if (!input.mobile) UI.playersToggle(save.split ? 2 : 1, (n) => { save.split = n === 2; persist(); sfx('click'); }, splitAssignment);
 }
 
@@ -121,8 +142,11 @@ async function enterLobby(mode) {
   const rng = new RNG(Date.now() & 0xfffff);
   const mapId = FORCE_MAP || rng.pick(MAPS).id; app.mapId = mapId;
   const { def } = await loadMap(mapId);
-  UI.showLobby(mode, def, save.wallet, (b) => { app.bet = b; });
-  $('lobby-cancel').onclick = () => { app.lobbyTimers.forEach(clearTimeout); app.lobbyTimers = []; sfx('click'); enterTitle(app.mapId); };
+  const L = app.lobby = { ready: false, round: null, placing: false, error: null, starting: false };
+  UI.showLobby(mode, def); document.body.classList.add('in-lobby');
+  $('lobby-cancel').onclick = () => { if (L.placing || L.round) return; app.lobbyTimers.forEach(clearTimeout); app.lobbyTimers = []; document.body.classList.remove('in-lobby'); sfx('click'); enterTitle(app.mapId); };
+  if (!bank.ready && bank.status !== 'connecting') connectBank();
+  renderStake();
   const seed = rng.int(1, 1e9); app.seed = seed;
   // pre-build the map and the match (bots) now so the player list is real
   const mapData = await getMap(mapId);
@@ -134,7 +158,7 @@ async function enterLobby(mode) {
   const modeDef = DEBUG_TIME ? { ...mode, timeLimit: DEBUG_TIME } : mode;
   // split screen: who plays with what is decided now (two controllers = one each, one = player 2's, none = keyboard)
   const split = splitOn() ? splitAssignment() : null; const input2 = input.setSplit(split, save.settings2);
-  app.match = new Match({ engine, input, map: mapData, mode: modeDef, settings, seed, loadout, mapId, bet: app.bet, playerName: name, split: input2 ? { input: input2 } : null });
+  app.match = new Match({ engine, input, map: mapData, mode: modeDef, settings, seed, loadout, mapId, playerName: name, split: input2 ? { input: input2 } : null });
   const m = app.match; engine.warmup();
   if (m.player2) { // player 2: own settings and own saved loadout / streak picks
     m.player.settings = settings; m.player2.settings = save.settings2; m.player2.fov = save.settings2.fov;
@@ -149,15 +173,53 @@ async function enterLobby(mode) {
   if (m.player2) UI.lobbyStatus(`2 PLAYERS · P2 ON ${m.player2.input.label}`);
   t(t1, () => { UI.lobbyStatus(m.player2 ? `FINDING PLAYERS · P2 ON ${m.player2.input.label}` : 'FINDING PLAYERS'); UI.lobbySlots(mode, list.slice(0, humans), total); sfx('beep', { freq: 660 }); });
   for (let i = humans; i < total; i++) t(t1 + 250 + ((t2 - t1 - 400) * i) / total, () => { UI.lobbySlots(mode, list.slice(0, i + 1), total); sfx('click', { vol: 0.5 }); });
-  t(t2 + 300, () => { UI.lobbyStatus('STARTING MATCH'); sfx('beep', { freq: 880 }); });
-  t(t2 + 1300, () => startMatch());
+  t(t2 + 300, () => { L.ready = true; maybeStartLobby(); });
+  renderStake();
+}
+/** The stake panel, from the bank's state and the lobby's. */
+function renderStake() {
+  const L = app.lobby; if (app.state !== 'lobby' || !L) return;
+  if (L.round) { UI.lobbyStake({ state: 'placed', stake: L.round.stake, purse: app.match && app.match.purse, balance: bank.balance, format: fmt }); return; }
+  if (bank.status === 'error') { UI.lobbyStake({ state: 'error', error: bank.error.message, onRetry: bank.error.stop ? null : () => connectBank() }); return; }
+  if (!bank.ready) { UI.lobbyStake({ state: 'connecting' }); return; }
+  const stakes = bank.stakes(); if (!stakes.includes(app.stake)) app.stake = stakes.includes(save.lastStake) ? save.lastStake : bank.defaultStake();
+  UI.lobbyStake({ state: L.placing ? 'placing' : 'pick', stakes, stake: app.stake, balance: bank.balance, format: fmt, ranges: purseRanges(app.mode, bank.ladder() || undefined), mode: app.mode, error: L.error,
+    onPick: (a) => { app.stake = a; save.lastStake = a; persist(); renderStake(); }, onBet: () => placeStake() });
+}
+/** BET: the round is played now (the stake leaves the balance), its purse is drawn and the Director planned to land it. */
+async function placeStake() {
+  const L = app.lobby, m = app.match; if (!L || L.placing || L.round || !m || !bank.ready) return;
+  L.placing = true; L.error = null; UI.lobbyCancelable(false); renderStake();
+  try {
+    const round = await bank.play(app.stake);
+    try {
+      const purse = buildPurse({ round, mode: m.mode, n: m.actors.length, humans: m.players.length, rng: new RNG(app.seed ^ 0x51ed) });
+      m.setOutcome(purse); m.round = round;
+    } catch (err) { // can't happen with this game's lobbies; never leave a round open if it does
+      console.error(err); bank.log('error', 'purse_failed', { band: round.band, message: String(err.message) });
+      L.placing = false; L.error = 'This match could not be set up, so its round was settled straight away. Check your balance and try again.';
+      await bank.collect(round).catch(() => {}); UI.lobbyCancelable(true); renderStake(); return;
+    }
+    L.round = round; save.stats.bets++; persist(); sfx('streak');
+    UI.lobbyStatus(L.ready ? 'STARTING MATCH' : 'FINDING PLAYERS'); maybeStartLobby();
+  } catch (e) {
+    const info = bank.errorInfo(e); L.error = info.message; UI.lobbyCancelable(true);
+    if (info.stop) showStop(info);
+  } finally { L.placing = false; renderStake(); }
+}
+function maybeStartLobby() {
+  const L = app.lobby; if (!L || L.starting || app.state !== 'lobby') return;
+  if (!L.ready) return;
+  if (!L.round) { UI.lobbyStatus('LOBBY FULL · WAITING ON YOUR STAKE'); return; }
+  L.starting = true; UI.lobbyStatus('STARTING MATCH'); sfx('beep', { freq: 880 });
+  app.lobbyTimers.push(setTimeout(() => startMatch(), 2600)); // a moment to read tonight's purse
 }
 
 // ---------------- match ----------------
 function startMatch() {
-  app.state = 'match'; const m = app.match; m.bet = app.bet;
-  if (app.bet > 0) { save.wallet -= app.bet; save.stats.bets++; persist(); }
+  app.state = 'match'; const m = app.match; document.body.classList.remove('in-lobby'); app.purseKey = ''; app.lobby = null;
   UI.hideAll();
+  $('loadout-purse').innerHTML = UI.purseHtml(m.purse, fmt, null, true);
   hud.bind(m, { onOpenLoadout: () => openLoadout(), onScoreboard: (on) => (on ? UI.showScoreboard(m, quitMatch) : UI.hideScoreboard()), onPause: () => pauseMatch() });
   document.body.classList.toggle('split', !!m.player2);
   if (m.player2) { hud2 = hud2 || makeHud2(); hud2.bind(m, {}, m.player2); }
@@ -297,17 +359,76 @@ function updateSplitPause(dt) {
   if (sp.open && sp.kind === 'loadout') for (const p of sp.panels) p.setTimer(app.match.pregameT);
 }
 function leaveSplit() { closeSplitPause(false); if (hud2) hud2.hide(); document.body.classList.remove('split'); input.setSplit(null); }
-function quitMatch() { document.removeEventListener('pointerlockchange', onLockChange); UI.hideScoreboard(); hud.hide(); leaveSplit(); input.setEnabled(false); enterTitle(app.mapId); }
+function quitMatch() {
+  const m = app.match;
+  if (m && m.round && !m.round.collected && !m.ended) { confirmSettle(); return; } // the stake is in play: the match has to finish
+  document.removeEventListener('pointerlockchange', onLockChange); UI.hideScoreboard(); hud.hide(); leaveSplit(); input.setEnabled(false); enterTitle(app.mapId);
+}
+function confirmSettle() {
+  const m = app.match; input.setEnabled(false); input.releaseLock(); UI.hideScoreboard();
+  const back = () => { UI.closeDialog(); if (m.player2) openSplitPause(); else pauseMatch(); };
+  UI.openDialog('LEAVE THE MATCH?', `<p class="stop-msg">Your stake is in play. If you leave, the match is played out without you and pays what it pays.</p><div class="pause-menu"><button class="menu-btn primary" id="q-stay">KEEP PLAYING</button><button class="menu-btn danger" id="q-leave">LEAVE AND SETTLE</button></div>`, back);
+  $('q-stay').onclick = () => { sfx('click'); back(); };
+  $('q-leave').onclick = () => { sfx('click'); UI.closeDialog(); settleMatch(); };
+}
+/** The rest of the match runs fast with the players standing idle; the Director still lands the round's finish. */
+function settleMatch() {
+  const m = app.match;
+  document.removeEventListener('pointerlockchange', onLockChange); UI.hideScoreboard(); UI.hideLoadoutSelector(); app.midLoadout = false;
+  hud.hide(); leaveSplit(); input.setEnabled(false); input.releaseLock();
+  const idle = { mobile: false, crouchHold: false, label: '', poll: () => ({ move: { x: 0, y: 0 }, look: { dx: 0, dy: 0 }, fire: false, ads: false, sprint: false, peek: 0, jumpHeld: false, pressed: new Set() }), rumble: () => {} };
+  m.input = idle; m.input2 = idle; for (const h of m.players) h.input = idle;
+  if (m.state === 'pregame') m.pregameT = 0;
+  app.state = 'settling'; setMuted(true); settleOverlay(0);
+}
+function settleOverlay(k) {
+  let el = $('settle-overlay');
+  if (k === null) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'settle-overlay'; el.className = 'settle-overlay'; el.innerHTML = '<div class="settle-card"><b>SETTLING THE MATCH</b><div class="settle-bar"><i></i></div><span>The rest of the match plays out without you.</span></div>'; document.body.appendChild(el); }
+  el.querySelector('i').style.width = `${Math.round(Math.min(1, k) * 100)}%`;
+}
 function endMatch(res) {
   document.removeEventListener('pointerlockchange', onLockChange);
+  if (app.state === 'settling') { settleOverlay(null); setMuted(platformMuted); }
   app.state = 'results'; input.setEnabled(false); input.releaseLock(); UI.hideScoreboard(); hud.hide(); leaveSplit();
   const m = app.match; const p = m.player; const mode = m.mode;
-  let payout = 0; const betWon = mode.teams ? res.win : res.top3;
-  if (m.bet > 0 && betWon) { payout = Math.round(m.bet * mode.bet.odds); save.wallet += payout; save.stats.won += payout; }
-  if (save.wallet < 100) save.wallet = 100; // the house fronts you a new stack
   save.stats.matches++; if (res.win) save.stats.wins++; save.stats.kills += p.kills; save.stats.deaths += p.deaths; save.stats.bestStreak = Math.max(save.stats.bestStreak, p.bestStreak); persist();
   sfx(res.win ? 'streak' : 'bass');
-  UI.showResults(res, m, payout, save.wallet, () => enterLobby(mode), () => enterTitle(app.mapId));
+  UI.showResults(res, m, () => enterLobby(mode), () => enterTitle(app.mapId));
+  if (m.round) settleRound(m, res);
+}
+/** The results card shows what the finish pays; once it is on screen the win is reported to Ragency and collected. */
+function settleRound(m, res) {
+  const round = m.round, fin = purseFinal(m.purse, res), score = scoreOf(m);
+  const prize = `<div class="prize ${fin.amount > 0 ? 'won' : 'lost'}"><span>${fin.label} PAYS</span><b>${fmt(fin.amount)}</b><em>${multText(fin.amount, round.stake)}</em></div>`;
+  UI.resultsLock(true); UI.resultsPayout(`${prize}<div class="settle">PAYING OUT…</div>`);
+  bank.show(round, fin.amount, score);
+  const collect = () => {
+    bank.report(round, fin.amount, score);
+    bank.collect(round, score).then((paid) => {
+      const line = paid > 0 ? `<span class="won">+${fmt(paid)} PAID</span>` : '<span class="lost">NO PAYOUT</span>';
+      UI.resultsPayout(`${prize}<div class="settle">${line} · STAKE ${fmt(round.stake)} · BALANCE ${fmt(bank.balance)}</div>`);
+      UI.resultsLock(false); save.stats.won = (save.stats.won || 0) + paid; persist();
+    }).catch((e) => {
+      const info = bank.errorInfo(e); if (info.stop) { showStop(info); return; }
+      UI.resultsPayout(`${prize}<div class="settle err">${info.message}</div><button class="pill" id="results-retry">TRY AGAIN</button>`, collect);
+    });
+  };
+  setTimeout(collect, 1200);
+}
+/** The score the round is reported with: the best human's kills (gun game: their rung on the ladder). */
+const scoreOf = (m) => Math.max(0, ...m.players.map((h) => (m.mode.id === 'gungame' ? h.gunGameIndex || 0 : h.kills)));
+/** What the match pays right now: the HUD readout, and Ragency's view of it (only changes go out). */
+function updatePurse() {
+  const m = app.match; if (!m || !m.purse || !m.round || m.ended) return;
+  const now = purseNow(m.purse, m); if (!now) return;
+  const key = `${now.label}|${now.amount}`;
+  if (key !== app.purseKey) {
+    app.purseKey = key;
+    const html = `<b>${now.label}</b> PAYS <i>${fmt(now.amount)}</i> <em>${multText(now.amount, m.purse.stake)}</em>`;
+    for (const h of [hud, m.player2 ? hud2 : null]) if (h) { const e = h.$('hud-purse'); if (e) { e.innerHTML = html; e.classList.remove('hidden'); e.classList.toggle('zero', now.amount === 0); } }
+  }
+  bank.show(m.round, now.amount, scoreOf(m));
 }
 
 // ---------------- frame ----------------
@@ -315,21 +436,28 @@ engine.onFrame = (dt) => {
   input.updatePad(dt); padNav.update(dt);
   if (app.state === 'title' || app.state === 'modes') { if (app.match) { app.match.update(dt); updateCinematic(dt); } return; }
   if (app.state === 'lobby') { if (app.match) { updateCinematicLobby(dt); } return; }
+  if (app.state === 'settling') { // fast-forward: as many sim steps as fit in a frame
+    const m = app.match; if (!m) return; const t0 = performance.now();
+    while (!m.ended && performance.now() - t0 < 14) m.update(1 / 30);
+    if (app.state === 'settling') settleOverlay(m.elapsed / m.mode.timeLimit);
+    return;
+  }
   if (app.state === 'match' || app.state === 'results') {
     const m = app.match; if (!m) return;
     if (app.state === 'match' && sp.open) { updateSplitPause(dt); if (sp.kind === 'pause') return; }
     if (app.state === 'match' && (!$('screen-dialog').classList.contains('hidden') || app.midLoadout)) { /* paused (menu or mid-match loadout): freeze */ return; }
     m.update(dt);
-    if (app.state === 'match') { hud.update(dt); if (m.player2 && hud2) hud2.update(dt); if (m.state === 'pregame') UI.loadoutTimer(m.pregameT); }
+    if (app.state === 'match') { hud.update(dt); if (m.player2 && hud2) hud2.update(dt); if (m.state === 'pregame') UI.loadoutTimer(m.pregameT); updatePurse(); }
   }
 };
 function updateCinematicLobby(dt) { const cam = engine.camera; const pts = app.match.map.cinematicPoints; const p = pts[0] || { x: 40, y: 20, z: 40, lookX: 0, lookZ: 0 }; const t = performance.now() / 1000; const r = Math.hypot(p.x - p.lookX, p.z - p.lookZ); cam.position.set(p.lookX + Math.sin(t * 0.1) * r, p.y, p.lookZ + Math.cos(t * 0.1) * r); cam.lookAt(p.lookX, 2, p.lookZ); }
 
 // ---------------- title interactions ----------------
+$('title-wallet').addEventListener('click', (e) => { if (bank.status !== 'error' || (bank.error && bank.error.stop)) return; e.stopPropagation(); sfx('click'); connectBank(); });
 $('screen-title').addEventListener('click', (e) => { if (e.target.closest('button')) return; if (app.state !== 'title') return; enterModes(); });
 $('screen-title').querySelectorAll('[data-open]').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); initAudio(); sfx('click'); const k = b.dataset.open; if (k === 'controls') UI.openControls(input.mobile, null, input); else if (k === 'settings') UI.openSettings(settings, applySettings); else UI.openLoadoutEditor(); }; });
-document.querySelectorAll('[data-back]').forEach((b) => { b.onclick = () => { sfx('click'); UI.hideModes(); UI.showTitle(app.mapData.def.name, save.wallet); app.state = 'title'; }; });
-window.addEventListener('keydown', (e) => { if (e.code === 'Escape' && app.state === 'modes') { UI.hideModes(); UI.showTitle(app.mapData.def.name, save.wallet); app.state = 'title'; } });
+document.querySelectorAll('[data-back]').forEach((b) => { b.onclick = () => { sfx('click'); UI.hideModes(); UI.showTitle(app.mapData.def.name, walletText()); app.state = 'title'; }; });
+window.addEventListener('keydown', (e) => { if (e.code === 'Escape' && app.state === 'modes') { UI.hideModes(); UI.showTitle(app.mapData.def.name, walletText()); app.state = 'title'; } });
 // controller prompts and connection toast
 function updatePadPrompts() { $('title-cta').innerHTML = input.padActive ? `PRESS ${btn(input.padType, 'A')} TO PLAY` : (input.mobile ? 'TAP ANYWHERE TO PLAY' : 'CLICK ANYWHERE TO PLAY'); }
 window.addEventListener('padchange', () => { updatePadPrompts(); if (input.padActive) initAudio(); });
@@ -341,6 +469,7 @@ window.addEventListener('gamepaddisconnected', () => { toast('CONTROLLER DISCONN
 // first touch anywhere unlocks audio
 window.addEventListener('pointerdown', () => initAudio(), { once: true });
 
-window.__gb = { app, engine, input, hud, save, padNav, sp, get hud2() { return hud2; } };
+window.__gb = { app, engine, input, hud, save, padNav, sp, bank, get hud2() { return hud2; } };
 // generated 3D models load before the first scene is built; on failure the procedural box models are used
+connectBank();
 loadModels('./', { lowTextures: settings.quality === 'low' }).catch((e) => console.warn('models unavailable, using procedural models', e)).finally(() => { enterTitle(); updatePadPrompts(); });

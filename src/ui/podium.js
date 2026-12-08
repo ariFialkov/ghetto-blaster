@@ -9,13 +9,19 @@ const STEP = [ // place -> x, height, plastic colour
   { x: 0, h: 0.9, col: '#da9b03' }, { x: -1.25, h: 0.6, col: '#c2b9b4' }, { x: 1.25, h: 0.4, col: '#b0683a' },
 ];
 
-function sticker(text, place) {
+function sticker(text, place, sub = '') {
   const c = document.createElement('canvas'); c.width = 256; c.height = 128; const x = c.getContext('2d');
   x.fillStyle = '#f4f1e8'; x.beginPath(); x.roundRect(6, 6, 244, 116, 18); x.fill();
   x.strokeStyle = 'rgba(0,0,0,0.25)'; x.lineWidth = 3; x.stroke();
   x.fillStyle = '#16181c'; x.textAlign = 'center'; x.textBaseline = 'middle';
-  x.font = 'bold 64px Anton, Impact, sans-serif'; x.fillText(String(place), 128, 50);
-  x.font = 'bold 22px Anton, Impact, sans-serif'; x.fillText(text.slice(0, 14).toUpperCase(), 128, 100);
+  if (sub) { // place, name, and what the place paid
+    x.font = 'bold 50px Anton, Impact, sans-serif'; x.fillText(String(place), 70, 42);
+    x.fillStyle = '#b07a00'; x.font = 'bold 30px Anton, Impact, sans-serif'; x.fillText(sub, 170, 44); x.fillStyle = '#16181c';
+    x.font = 'bold 22px Anton, Impact, sans-serif'; x.fillText(text.slice(0, 14).toUpperCase(), 128, 98);
+  } else {
+    x.font = 'bold 64px Anton, Impact, sans-serif'; x.fillText(String(place), 128, 50);
+    x.font = 'bold 22px Anton, Impact, sans-serif'; x.fillText(text.slice(0, 14).toUpperCase(), 128, 100);
+  }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
@@ -38,7 +44,7 @@ export class Podium {
       const S = STEP[i];
       const step = new THREE.Mesh(chamferBox(1.15, S.h, 1.0, 0.06), new THREE.MeshPhysicalMaterial({ color: S.col, roughness: 0.45, clearcoat: 0.6, clearcoatRoughness: 0.25 }));
       step.position.set(S.x, S.h / 2, 0); rig.add(step);
-      const label = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.45), new THREE.MeshStandardMaterial({ map: sticker(a.name || '', i + 1), roughness: 0.6 }));
+      const label = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.45), new THREE.MeshStandardMaterial({ map: sticker(a.name || '', i + 1, !match.mode.teams && match.purse ? `${+(match.purse.places[i].amount / match.purse.stake).toFixed(2)}x` : ''), roughness: 0.6 }));
       label.position.set(S.x, Math.max(0.24, S.h * 0.5), 0.502); rig.add(label);
       const fig = new CharacterModel({ faction: a.model.faction, plastic: a.model.plastic, hat: a.model.hat });
       if (a.weapon && a.weapon.def) fig.setGun(a.weapon.def);

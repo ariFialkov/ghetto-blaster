@@ -57,9 +57,30 @@ open any asset in a 3D viewer, and export everything as CSV or JSON.
 node scripts/smoke-map.mjs <mapId>      # validates a map: colliders, nav reachability, spawns
 node scripts/sim-match.mjs tdm 10       # simulates full matches and checks the Director lands the plan
 node scripts/sim-match.mjs ffa 10 kowloon
+node scripts/sim-match.mjs ffa 24 --purse        # every match plays a Single Shot band and must pay exactly its win
+node scripts/sim-match.mjs tdm 12 --purse --idle # same, with the player standing still (what quitting does)
+node scripts/sim-match.mjs gungame 12 --purse --split
 ```
 
 Add `?t=60` to the URL to shorten match time limits while testing.
+
+## Money: the Rollerz SDK
+
+Every match is one Rollerz **Single Shot** round on the `ragency` preset; all the math runs on the Rollerz server.
+
+1. **Lobby**: the player picks a stake (the amounts the session offers) and presses BET. `sdk.play(stake)` decides the
+   round: the band it landed in and its exact win (`totalWinAmount` = stake x multiple).
+2. **The purse** (`src/game/purse.js`): a per-match prize table built around that round. Free For All and Gun Game pay
+   by placing (1st 2x-49.98x, 2nd 1.2-1.5x, 3rd 1x, a few places under 1x, the rest 0); Team Deathmatch has a WIN and
+   a LOSS price. The finish the round landed on pays exactly the round's win, and the Director steers the match there.
+3. **In the match** the HUD shows what the current standing pays, and every change goes to Ragency (`updateWin`).
+4. **Results**: the finish is reported to Ragency (`reportResult`), then the round is collected and the balance updated.
+   Quitting a staked match plays the rest out fast without the player; a page reload mid-match collects the open
+   round on the next load.
+
+The SDK and Ragency load from `VITE_ROLLERZ_URL` (`.env`: the testing server, which the beta platform uses). For a
+production build: `VITE_ROLLERZ_URL=https://prod.rollerz.dev npm run build`. On the testing server a TEST OUTCOMES panel
+appears in the lobby to force a band; production never offers it. The wrapper is `src/net/rollerz.js`.
 
 ## Layout
 

@@ -461,3 +461,45 @@ body.split #minimap { width: 140px; height: 140px; }
 .sl-ready.on { border-color: #34d399; background: rgba(52, 211, 153, 0.16); color: #34d399; letter-spacing: 0.12em; font-size: 15px; }
 body.split .reopen-loadout { display: none; } /* split screen: each player has their own loadout panel */
 .players-toggle .pt.off { opacity: 0.4; cursor: not-allowed; }
+
+/* ---------------- stakes and the purse (Rollerz rounds) ---------------- */
+.purse-ranges { display: flex; flex-wrap: wrap; gap: 6px 14px; justify-content: center; margin: 2px 0 10px; font-size: 12px; letter-spacing: 0.08em; color: #c3c9d6; }
+.purse-ranges b { color: #fff; font-family: var(--font-head); letter-spacing: 0.12em; margin-right: 4px; }
+.chip:disabled { opacity: 0.35; cursor: not-allowed; }
+.bet-go { display: block; margin: 12px auto 0; min-width: 220px; }
+.bet-go:disabled { opacity: 0.5; cursor: wait; }
+.bet-err { color: var(--danger); font-size: 13px; margin: 8px 0; letter-spacing: 0.04em; }
+.purse { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.purse .pp { display: flex; flex-direction: column; align-items: center; min-width: 74px; padding: 6px 10px; border-radius: 10px; border: 2px solid var(--ink, #000); background: rgba(0,0,0,0.45); line-height: 1.15; }
+.purse .pp b { font-family: var(--font-head); letter-spacing: 0.12em; font-size: 14px; color: #fff; font-weight: 400; }
+.purse .pp i { font-style: normal; font-size: 12px; color: #dfe3ea; }
+.purse .pp em { font-style: normal; font-family: var(--font-head); font-size: 15px; color: var(--accent2); letter-spacing: 0.04em; }
+.purse .pp.p1 { background: linear-gradient(180deg, rgba(218,155,3,0.45), rgba(0,0,0,0.45)); }
+.purse .pp.p2 { background: linear-gradient(180deg, rgba(194,185,180,0.35), rgba(0,0,0,0.45)); }
+.purse .pp.p3 { background: linear-gradient(180deg, rgba(176,104,58,0.4), rgba(0,0,0,0.45)); }
+.purse .pp.p0 em { color: var(--muted); }
+.purse .pp.you { outline: 2px solid var(--accent2); outline-offset: 1px; }
+.purse.compact .pp { min-width: 0; padding: 3px 8px; flex-direction: row; gap: 6px; align-items: baseline; }
+.purse.compact .pp b { font-size: 12px; } .purse.compact .pp em { font-size: 13px; }
+.loadout-head .purse-strip { flex: 1; display: flex; justify-content: center; padding: 0 12px; }
+.hud-purse { margin-top: 4px; padding: 3px 10px; border-radius: 999px; background: rgba(0,0,0,0.55); border: 2px solid rgba(0,0,0,0.8); font-size: 12px; letter-spacing: 0.1em; color: #fff; white-space: nowrap; }
+.hud-purse b { font-family: var(--font-head); font-weight: 400; letter-spacing: 0.14em; color: #fff; }
+.hud-purse i { font-style: normal; color: #dfe3ea; }
+.hud-purse em { font-style: normal; font-family: var(--font-head); color: var(--accent2); }
+.hud-purse.zero em { color: var(--muted); }
+.sb td.pays, .sb th:last-child { color: var(--accent2); }
+.prize { display: flex; align-items: baseline; justify-content: center; gap: 12px; }
+.prize span { font-size: 16px; color: #c3c9d6; } .prize b { font-weight: 400; font-size: 30px; }
+.prize em { font-style: normal; color: var(--accent2); font-size: 20px; }
+.prize.won b { color: var(--ok); } .prize.lost b { color: #c3c9d6; }
+.results-bet .settle { font-size: 14px; color: #c3c9d6; margin-top: 6px; letter-spacing: 0.08em; }
+.results-bet .settle.err { color: var(--danger); }
+.results-actions button:disabled { opacity: 0.45; cursor: wait; }
+.settle-overlay { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(6,7,10,0.86); }
+.settle-card { display: flex; flex-direction: column; align-items: center; gap: 12px; color: #c3c9d6; font-size: 13px; letter-spacing: 0.06em; }
+.settle-card b { font-family: var(--font-head); font-weight: 400; font-size: 26px; letter-spacing: 0.2em; color: #fff; }
+.settle-bar { width: min(360px, 70vw); height: 10px; border-radius: 999px; background: rgba(255,255,255,0.12); overflow: hidden; }
+.settle-bar i { display: block; height: 100%; width: 0; background: var(--accent2); transition: width 0.15s linear; }
+.stop-msg { margin: 6px 0 16px; line-height: 1.5; }
+/* the Rollerz test-outcome panel (testing servers only): lobby only, where the stake is placed */
+body:not(.in-lobby) .rf-dev-panel { display: none !important; }

@@ -19,14 +19,16 @@ export class Director {
     this.plan = null; this.log = []; this.pace = 1; this.guard = null;
   }
   // ---------------- planning ----------------
-  plan_() {
-    const m = this.m, mode = m.mode, p = m.player;
+  /** forced: the outcome the round already decided ({ playerWins } in team deathmatch, { placement } otherwise);
+   *  without one (simulations, tests) the plan is rolled here. */
+  plan_(forced = null) {
+    const m = this.m, mode = m.mode, p = m.player; this.log = [];
     if (!p) { this.plan = null; for (const a of m.actors) this.mult.set(a, { dmg: 1, incoming: 1, acc: 1, react: 1, attract: 0 }); return; }
     if (mode.id === 'tdm') {
-      const playerWins = this.rng.chance(0.5);
+      const playerWins = forced && typeof forced.playerWins === 'boolean' ? forced.playerWins : this.rng.chance(0.5);
       const W = playerWins ? p.team : 1 - p.team;
       const loserFinal = m.mode.scoreLimit - this.rng.int(3, Math.max(4, Math.round(m.mode.scoreLimit * 0.35)));
-      this.plan = { kind: 'tdm', W, L: 1 - W, loserFinal, playerWins };
+      this.plan = { kind: 'tdm', W, L: 1 - W, loserFinal, playerWins, forced: !!forced };
     } else {
       const bots = m.bots.slice(), humans = m.players.length || 1;
       // split screen: `placement` is the better-placed human's; the other floats below it (n - 1 at worst)
@@ -35,12 +37,13 @@ export class Director {
       const weights = []; for (let r = 1; r <= top; r++) weights.push(1 + Math.sin((r / (n + 1)) * Math.PI) * 0.8);
       const tot = weights.reduce((a, b) => a + b, 0); let x = this.rng.next() * tot, placement = 1;
       for (let r = 0; r < top; r++) { x -= weights[r]; if (x <= 0) { placement = r + 1; break; } }
+      if (forced && forced.placement) placement = Math.max(1, Math.min(top, forced.placement | 0));
       this.rng.shuffle(bots);
       // stronger bots are more likely to be planned above the player
       bots.sort((a, b) => (b.skill + this.rng.float(-0.35, 0.35)) - (a.skill + this.rng.float(-0.35, 0.35)));
       const above = bots.slice(0, placement - 1), below = bots.slice(placement - 1);
       above.forEach((b, i) => { b.plannedRank = i + 1; }); for (const h of m.players.length ? m.players : [p]) h.plannedRank = placement; below.forEach((b, i) => { b.plannedRank = placement + humans + i; });
-      this.plan = { kind: mode.id, placement, above, below, n, winner: placement === 1 ? p : above[0] };
+      this.plan = { kind: mode.id, placement, above, below, n, winner: placement === 1 ? p : above[0], forced: !!forced };
     }
     for (const a of m.actors) this.mult.set(a, { dmg: 1, incoming: 1, acc: 1, react: 1, attract: 0 });
     this.log.push(`plan: ${JSON.stringify({ ...this.plan, above: undefined, below: undefined, winner: this.plan.winner?.name })}`);
@@ -66,7 +69,7 @@ export class Director {
     if (!this.plan) return;
     for (const [a, r] of this.rigged) { r.t -= dt; if (r.t <= 0 || !r.victim.alive || !a.alive) this.rigged.delete(a); }
     this.fateT -= dt;
-    this.tickT -= dt; if (this.tickT > 0) return; this.tickT = 0.5;
+    this.tickT -= dt; if (this.tickT > 0) return; this.tickT = this.m.mode.timeLimit - this.m.elapsed < 8 ? 0.1 : 0.5;
     if (this.plan.kind === 'tdm') this.tickTDM(); else this.tickRanked();
   }
   /** Could a human see this? (split screen: either player's camera) */
@@ -108,6 +111,14 @@ export class Director {
     killer.hunt = victim; killer.setDest(m.map.nav.randomPointNear(killer.rng, victim.pos.x, victim.pos.z, 8), 'hunt');
     return false;
   }
+  /** Last-resort resolution (the final seconds): the kill happens now, credited to `killer` even if they are down. */
+  _forceKill(killer, victim) {
+    if (!killer || !victim || !victim.alive || killer === victim) return false;
+    const vChest = victim.chest(new THREE.Vector3());
+    if (killer.weapon) this.m.audio('shot', null, victim.pos, { kind: killer.weapon.def.sound, vol: 0.5 });
+    victim.takeDamage(1000, killer, this.rng.chance(0.2) ? 'head' : 'body', vChest); this.m.fx.blood(vChest, victim.model.plastic);
+    this.log.push(`force ${killer.name}->${victim.name}`); return true;
+  }
   _alive(list) { return list.filter((a) => a.alive); }
   // ---------------- Team Deathmatch ----------------
   tickTDM() {
@@ -148,12 +159,14 @@ export class Director {
     };
     if (rate > 0 && this.fateT <= 0) {
       const killers = this._alive(botsW), victims = this._alive(botsL).filter((v) => !v.isPlayer);
-      if (killers.length && victims.length) { const k = this.rng.pick(killers); victims.sort((x, y) => (this._visibleToPlayer(x) ? 1 : 0) - (this._visibleToPlayer(y) ? 1 : 0) + this.rng.float(-0.4, 0.4)); if (this.fateKill(k, victims[0], rem < 6)) this.fateT = 1 / rate; else this.fateT = 0.5; }
+      if (killers.length && victims.length) { const k = this.rng.pick(killers); victims.sort((x, y) => (this._visibleToPlayer(x) ? 1 : 0) - (this._visibleToPlayer(y) ? 1 : 0) + this.rng.float(-0.4, 0.4)); if (this.fateKill(k, victims[0], rem < 6)) this.fateT = Math.min(4, 1 / rate); else this.fateT = 0.5; }
     }
     // balance the other way if W is running away (keep it tense)
     if (sW - desiredW > 6 && overL < 0) { for (const b of botsW) { const mu = this._mu(b); mu.dmg *= 0.6; mu.acc *= 0.7; } for (const b of botsL) { const mu = this._mu(b); mu.dmg *= 1.35; mu.acc *= 1.3; } if (this.fateT <= 0 && this.rng.chance(0.6)) { const k = this.rng.pick(this._alive(botsL)); const v = this.rng.pick(this._alive(botsW)); if (k && v && this.fateKill(k, v)) this.fateT = 2; } }
     // final seconds: absolute guarantee
-    if (rem < 2.5 && sW <= sL) { const killers = this._alive(botsW), victims = this._alive(botsL).filter((v) => !v.isPlayer); let need = sL - sW + 1; for (let i = 0; i < need && killers.length && victims.length; i++) { const v = victims.pop(); this.fateKill(this.rng.pick(killers), v, true); } }
+    // (the last seconds: the losing crew can't score, and any deficit is settled by kills resolved on the spot)
+    if (rem < 6) { const g = this.guard; this.guard = (a, v) => g(a, v) * (a.team === P.L ? 0.02 : 1); }
+    if (rem < 6 && sW <= sL) { const killers = botsW.length ? botsW : humans, victims = this._alive(botsL).filter((v) => !v.isPlayer); let need = sL - sW + 1; for (let i = 0; i < need && victims.length; i++) this._forceKill(this.rng.pick(killers), victims.pop()); }
   }
   // ---------------- FFA / Gun Game ----------------
   _score(a) { return this.plan.kind === 'gungame' ? a.gunGameIndex : a.kills; }
@@ -219,7 +232,7 @@ export class Director {
     if (this.fateT <= 0 && this.rng.chance(0.25)) { const cand = this._alive(below).filter((b) => this._score(b) < ps - 1); const vic = this._alive(below); if (cand.length && vic.length > 1) { const k = this.rng.pick(cand); const v = this.rng.pick(vic.filter((x) => x !== k)); if (v && this.fateKill(k, v)) this.fateT = 3; } }
     // final seconds guarantee: ordering must hold at time-out
     if (rem < 2.5) {
-      for (let i = above.length - 1; i >= 0; i--) { const b = above[i]; const need = (ps + (above.length - i)) - this._score(b); for (let k = 0; k < need; k++) { const victims = this._alive(below).concat(this._alive(above)).filter((x) => x !== b); if (!victims.length) break; const v = this.rng.pick(victims); if (b.alive) { this.fateKill(b, v, true); } else { v.takeDamage(1000, b, 'body'); } } }
+      for (let i = above.length - 1; i >= 0; i--) { const b = above[i]; const need = (ps + (above.length - i)) - this._score(b); for (let k = 0; k < need; k++) { const victims = this._alive(below).concat(this._alive(above)).filter((x) => x !== b); if (!victims.length) break; this._forceKill(b, this.rng.pick(victims)); } }
     }
   }
   // final ranking tie-break for ranked modes (kills desc, then planned rank)

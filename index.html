@@ -12,6 +12,9 @@
   <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <title>Ghetto Blaster</title>
+  <!-- Rollerz SDK, then Ragency, from the same environment. Set at build time by VITE_ROLLERZ_URL (.env: testing). -->
+  <script src="%VITE_ROLLERZ_URL%/sdk/sdk.global.js"></script>
+  <script src="%VITE_ROLLERZ_URL%/ragency/ragency.global.js"></script>
   <link rel="stylesheet" href="./src/ui/style.css" />
   <link rel="stylesheet" href="./src/ui/toy.css" />
 </head>
@@ -61,6 +64,7 @@
     <div class="loadout-panel">
       <div class="loadout-head">
         <h2 id="loadout-title">SELECT LOADOUT</h2>
+        <div class="purse-strip" id="loadout-purse"></div>
         <div class="loadout-timer" id="loadout-timer"></div>
       </div>
       <div class="loadout-body">
@@ -88,6 +92,7 @@
       <div class="hud-score" id="hud-score"></div>
       <div class="hud-timer" id="hud-timer">8:00</div>
       <div class="hud-objective" id="hud-objective"></div>
+      <div class="hud-purse hidden" id="hud-purse"></div>
     </div>
     <div class="killfeed" id="killfeed"></div>
     <div class="hud-center-msg" id="hud-msg"></div>
@@ -140,8 +145,8 @@
       <div class="results-title" id="results-title">VICTORY</div>
       <div class="results-sub" id="results-sub"></div>
       <div class="results-podium" id="results-podium"></div>
-      <div class="results-board" id="results-board"></div>
       <div class="results-bet" id="results-bet"></div>
+      <div class="results-board" id="results-board"></div>
       <div class="results-actions">
         <button class="big-btn" id="results-again">RUN IT BACK</button>
         <button class="pill" id="results-menu">MAIN MENU</button>

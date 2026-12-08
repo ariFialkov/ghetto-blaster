@@ -9,6 +9,7 @@ import { MODES } from '../game/modes.js';
 import { sfx } from '../audio/sfx.js';
 import { weaponIcon, equipmentIcon, streakIcon } from './icons.js';
 import { btn } from './padglyphs.js';
+import { ordinal, multText } from '../game/purse.js';
 
 let engineRef = null;
 export function setEngine(e) { engineRef = e; }
@@ -22,12 +23,14 @@ export const SCREENS = ['screen-title', 'screen-modes', 'screen-lobby', 'screen-
 export function hideAll() { for (const s of SCREENS) hide(s); }
 
 // ---------------- title ----------------
-export function showTitle(mapName, wallet) { hideAll(); show('screen-title'); $('title-map-name').textContent = mapName.toUpperCase(); $('title-wallet').textContent = `$${wallet}`; }
+export function showTitle(mapName, wallet) { hideAll(); show('screen-title'); $('title-map-name').textContent = mapName.toUpperCase(); setWallet(wallet); }
+/** The balance line on the title and mode screens (text from the bank: the balance, or the connection state). */
+export function setWallet(text) { $('title-wallet').textContent = text; $('modes-wallet').textContent = text; }
 
 // ---------------- modes ----------------
 export function showModes(arts, wallet, onPick) {
   hide('screen-title'); show('screen-modes'); requestAnimationFrame(() => $('screen-modes').classList.add('show'));
-  $('modes-wallet').textContent = `BANKROLL $${wallet}`;
+  setWallet(wallet);
   const grid = $('modes-grid'); grid.innerHTML = '';
   Object.values(MODES).forEach((mode, i) => {
     const d = document.createElement('div'); d.className = 'mode-panel';
@@ -53,14 +56,47 @@ export function playersToggle(n, onChange, getAssign) {
 export function hideModes() { $('screen-modes').classList.remove('show'); hide('screen-modes'); }
 
 // ---------------- lobby ----------------
-export function showLobby(mode, mapDef, wallet, onBet) {
+export function showLobby(mode, mapDef) {
   hideAll(); show('screen-lobby');
   $('lobby-status').textContent = 'SEARCHING FOR LOBBY'; $('lobby-mode').textContent = mode.name; $('lobby-map').textContent = `${mapDef.name.toUpperCase()} — ${mapDef.city.toUpperCase()}`;
   const slots = $('lobby-slots'); slots.innerHTML = ''; slots.className = 'lobby-slots' + (mode.teams ? '' : ' ffa');
-  const bet = $('lobby-bet'); const amounts = [0, 50, 100, 250, 500, 1000].filter((a) => a <= wallet);
-  let cur = Math.min(100, wallet);
-  const render = () => { bet.innerHTML = `<div class="bet-title">BET ON YOURSELF — ${mode.bet.label} PAYS ${mode.bet.odds}x</div><div class="bet-chips">${amounts.map((a) => `<button class="chip ${a === cur ? 'on' : ''}" data-a="${a}">${a === 0 ? 'NO BET' : '$' + a}</button>`).join('')}</div><div class="bet-odds">Bankroll $${wallet}. Win ${mode.bet.label} to collect $${Math.round(cur * mode.bet.odds)}.</div>`; bet.querySelectorAll('.chip').forEach((c) => { c.onclick = () => { cur = +c.dataset.a; sfx('click'); render(); onBet(cur); }; }); };
-  render(); onBet(cur);
+  $('lobby-cancel').classList.remove('hidden');
+}
+/**
+ * The stake panel of the lobby. o: { state: 'connecting' | 'error' | 'pick' | 'placing' | 'placed', stakes, stake, balance,
+ * format(amount), ranges: [[label, text]], purse, mode, error, onPick(stake), onBet(), onRetry() }
+ */
+export function lobbyStake(o) {
+  const el = $('lobby-bet'), f = o.format;
+  const ranges = `<div class="purse-ranges">${(o.ranges || []).map(([k, v]) => `<span><b>${k}</b> ${v}</span>`).join('')}</div>`;
+  if (o.state === 'connecting') { el.innerHTML = `<div class="bet-title">CONNECTING TO THE GAME SERVER…</div>`; return; }
+  if (o.state === 'error') {
+    el.innerHTML = `<div class="bet-title">CAN'T PLACE A STAKE</div><div class="bet-err">${o.error || ''}</div>${o.onRetry ? '<button class="menu-btn primary" id="lobby-retry">TRY AGAIN</button>' : ''}`;
+    if (o.onRetry) $('lobby-retry').onclick = () => { sfx('click'); o.onRetry(); };
+    return;
+  }
+  if (o.state === 'placed') {
+    el.innerHTML = `<div class="bet-title">STAKE ${f(o.stake)} · TONIGHT'S PURSE</div>${purseHtml(o.purse, f)}<div class="bet-odds">BALANCE ${f(o.balance)}</div>`;
+    return;
+  }
+  const placing = o.state === 'placing';
+  el.innerHTML = `<div class="bet-title">PLACE YOUR STAKE</div>${ranges}
+    <div class="bet-chips">${o.stakes.map((a) => `<button class="chip ${a === o.stake ? 'on' : ''}" data-a="${a}" ${placing || a > o.balance ? 'disabled' : ''}>${f(a)}</button>`).join('')}</div>
+    <button class="big-btn bet-go" id="lobby-bet-go" ${placing || !(o.stake <= o.balance) ? 'disabled' : ''}>${placing ? 'PLACING STAKE…' : `BET ${f(o.stake)}`}</button>
+    <div class="bet-odds">${o.stake > o.balance ? 'NOT ENOUGH BALANCE FOR THIS STAKE · ' : ''}BALANCE ${f(o.balance)} · ${o.mode.teams ? 'YOUR CREW\'S RESULT PAYS' : 'YOUR PLACING PAYS'} A MULTIPLE OF YOUR STAKE${o.error ? `<div class="bet-err">${o.error}</div>` : ''}</div>`;
+  el.querySelectorAll('.chip').forEach((c) => { c.onclick = () => { if (c.disabled) return; sfx('click'); o.onPick(+c.dataset.a); }; });
+  $('lobby-bet-go').onclick = () => { if ($('lobby-bet-go').disabled) return; sfx('ui'); o.onBet(); };
+}
+export function lobbyCancelable(on) { $('lobby-cancel').classList.toggle('hidden', !on); }
+/** The purse of a match: every finish that pays, and what it pays. you: the finish paying right now (highlighted). */
+export function purseHtml(purse, f, you = null, compact = false) {
+  if (!purse) return '';
+  const cell = (label, amount, on, cls = '') => `<span class="pp ${cls} ${on ? 'you' : ''}"><b>${label}</b>${compact ? '' : `<i>${f(amount)}</i>`}<em>${multText(amount, purse.stake)}</em></span>`;
+  if (purse.kind === 'team') return `<div class="purse ${compact ? 'compact' : ''}">${cell('WIN', purse.prices.win.amount, you === 'WIN', 'p1')}${cell('LOSS', purse.prices.loss.amount, you === 'LOSS', 'p4')}</div>`;
+  const paying = purse.places.filter((p) => p.amount > 0).length;
+  const cells = purse.places.slice(0, paying).map((p, i) => cell(ordinal(i + 1), p.amount, you === i + 1, i < 3 ? 'p' + (i + 1) : 'p4'));
+  if (paying < purse.places.length) cells.push(`<span class="pp p0 ${you > paying ? 'you' : ''}"><b>${ordinal(paying + 1)}${paying + 1 < purse.places.length ? '+' : ''}</b>${compact ? '' : '<i>—</i>'}<em>0x</em></span>`);
+  return `<div class="purse ${compact ? 'compact' : ''}">${cells.join('')}</div>`;
 }
 export function lobbyStatus(text) { $('lobby-status').textContent = text; }
 export function lobbySlots(mode, players, total) {
@@ -130,10 +166,13 @@ export function hideLoadoutSelector() { hide('screen-loadout'); }
 // ---------------- scoreboard ----------------
 export function renderScoreboard(match, final = false) {
   const sb = $('scoreboard'); const m = match; const p = m.player;
-  const row = (a, i) => `<tr class="${a.isPlayer ? 'me' : ''}"><td>${i + 1}</td><td>${a.name}</td><td class="num">${a.score}</td><td class="num">${m.mode.id === 'gungame' ? a.gunGameIndex : a.kills}</td><td class="num">${a.deaths}</td><td class="num">${a.assists}</td></tr>`;
-  const head = `<tr><th>#</th><th>PLAYER</th><th>SCORE</th><th>${m.mode.id === 'gungame' ? 'GUN' : 'KILLS'}</th><th>DEATHS</th><th>ASSISTS</th></tr>`;
-  const rank = m.ranking();
-  let html = `<div class="sb-title"><span>${m.mode.name} — ${m.map.def.name.toUpperCase()}</span><span>${final ? 'FINAL' : ''}</span></div>`;
+  // ranked modes: what each place pays this match (multiples of your stake)
+  const pays = !m.mode.teams && m.purse ? (i) => `<td class="num pays">${multText((m.purse.places[i] || { amount: 0 }).amount, m.purse.stake)}</td>` : () => '';
+  const row = (a, i) => `<tr class="${a.isPlayer ? 'me' : ''}"><td>${i + 1}</td><td>${a.name}</td><td class="num">${a.score}</td><td class="num">${m.mode.id === 'gungame' ? a.gunGameIndex : a.kills}</td><td class="num">${a.deaths}</td><td class="num">${a.assists}</td>${pays(i)}</tr>`;
+  const head = `<tr><th>#</th><th>PLAYER</th><th>SCORE</th><th>${m.mode.id === 'gungame' ? 'GUN' : 'KILLS'}</th><th>DEATHS</th><th>ASSISTS</th>${!m.mode.teams && m.purse ? '<th>PAYS</th>' : ''}</tr>`;
+  const rank = final ? m.ranking() : m.liveRanking();
+  const tp = m.mode.teams && m.purse ? ` · WIN PAYS ${multText(m.purse.prices.win.amount, m.purse.stake)} · LOSS PAYS ${multText(m.purse.prices.loss.amount, m.purse.stake)}` : '';
+  let html = `<div class="sb-title"><span>${m.mode.name} — ${m.map.def.name.toUpperCase()}${tp}</span><span>${final ? 'FINAL' : ''}</span></div>`;
   if (m.mode.teams) html += `<div class="sb-teams">${[0, 1].map((c) => { const t = p ? (c === 0 ? p.team : 1 - p.team) : c; return `<div class="sb-team t${c}"><h3>${c === 0 ? 'BLUE CREW' : 'RED CREW'} — ${m.teamScore[t]}</h3><table class="sb">${head}${rank.filter((a) => a.team === t).map(row).join('')}</table></div>`; }).join('')}</div>`;
   else html += `<table class="sb">${head}${rank.map(row).join('')}</table>`;
   if (!final) html += `<div style="margin-top:10px;text-align:right"><button class="pill" id="sb-quit">QUIT MATCH</button></div>`;
@@ -144,7 +183,7 @@ export function hideScoreboard() { hide('screen-scoreboard'); }
 
 // ---------------- results ----------------
 let podium = null;
-export function showResults(result, match, payout, wallet, onAgain, onMenu) {
+export function showResults(result, match, onAgain, onMenu) {
   hideAll(); show('screen-results');
   const t = $('results-title'); t.className = 'results-title ' + (result.win ? 'win' : result.draw ? 'draw' : 'lose');
   t.textContent = match.mode.teams ? (result.win ? 'VICTORY' : result.draw ? 'DRAW' : 'DEFEAT') : (result.place === 1 ? 'WINNER' : `#${result.place} PLACE`);
@@ -152,10 +191,18 @@ export function showResults(result, match, payout, wallet, onAgain, onMenu) {
   $('results-sub').textContent = p2 ? `${match.mode.name} · ${match.map.def.name.toUpperCase()} · P1 ${p.kills}/${p.deaths}${result.places ? ` (#${result.places[0]})` : ''} · P2 ${p2.kills}/${p2.deaths}${result.places ? ` (#${result.places[1]})` : ''}`
     : `${match.mode.name} · ${match.map.def.name.toUpperCase()} · ${p.kills} KILLS / ${p.deaths} DEATHS · BEST STREAK ${p.bestStreak}`;
   $('results-board').innerHTML = renderScoreboard(match, true).innerHTML;
-  $('results-bet').innerHTML = match.bet > 0 ? (payout > 0 ? `<span class="won">BET WON +$${payout}</span>` : `<span class="lost">BET LOST -$${match.bet}</span>`) + ` <span style="color:#9a9aa3;font-size:14px">BANKROLL $${wallet}</span>` : `<span style="color:#9a9aa3;font-size:14px">NO BET · BANKROLL $${wallet}</span>`;
+  $('results-bet').innerHTML = '';
   podium = podium || new Podium($('results-podium')); podium.show(match);
-  $('results-again').onclick = () => { podium.hide(); sfx('ui'); onAgain(); }; $('results-menu').onclick = () => { podium.hide(); sfx('ui'); onMenu(); };
+  $('results-again').onclick = () => { if ($('results-again').disabled) return; podium.hide(); sfx('ui'); onAgain(); };
+  $('results-menu').onclick = () => { if ($('results-menu').disabled) return; podium.hide(); sfx('ui'); onMenu(); };
 }
+/** The payout block of the results card (the prize, then whether it has been paid). */
+export function resultsPayout(html, onRetry = null) {
+  $('results-bet').innerHTML = html;
+  const r = $('results-retry'); if (r && onRetry) r.onclick = () => { sfx('click'); onRetry(); };
+}
+/** Leaving the results waits for the win to be paid. */
+export function resultsLock(locked) { $('results-again').disabled = locked; $('results-menu').disabled = locked; }
 
 // ---------------- dialogs ----------------
 export function closeDialog() { hide('screen-dialog'); }

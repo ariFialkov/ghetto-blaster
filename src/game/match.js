@@ -19,9 +19,9 @@ const NO_LETHAL = { id: 'none', name: 'NONE', count: 0, passive: false };
 const SENTRY = { ...WEAPONS.ratchet, id: 'sentry', name: 'SENTRY', mag: 9999, reserve: 0, speedMult: 0 };
 
 export class Match {
-  constructor({ engine, input, map, mode, settings, seed, loadout, mapId, cinematic = false, bet = 0, playerName = 'YOU', split = null }) {
+  constructor({ engine, input, map, mode, settings, seed, loadout, mapId, cinematic = false, playerName = 'YOU', split = null }) {
     this.engine = engine; this.scene = engine.scene; this.camera = engine.camera; this.fx = engine.fx; this.input = input;
-    this.map = map; this.mode = mode; this.settings = settings; this.mapId = mapId; this.cinematic = cinematic; this.bet = bet;
+    this.map = map; this.mode = mode; this.settings = settings; this.mapId = mapId; this.cinematic = cinematic;
     this.seed = seed; this.rng = new RNG(seed ^ 0x9e3779b9);
     this.scene.add(map.group); map.group.traverse((o) => { if (o.userData.kit) o.visible = engine.quality !== 'low'; }); // playset window surrounds: off on low quality
     this.actors = []; this.bots = []; this.player = null; this.player2 = null; this.players = []; this.crew = [];
@@ -37,6 +37,11 @@ export class Match {
     this.ended = false;
     this._setupActors(loadout);
     this.director.plan_();
+  }
+  /** The round's purse (see purse.js): the Director re-plans to land the finish it pays for. Before the match goes live. */
+  setOutcome(purse) {
+    if (this.state !== 'pregame' || this.cinematic) throw new Error('the outcome is set before the match goes live');
+    this.purse = purse; this.director.plan_(purse.force);
   }
   // ---------------- setup ----------------
   _setupActors(loadout) {
@@ -307,6 +312,13 @@ export class Match {
     else if (this.mode.id === 'gungame') { if (this.actors.some((a) => !a.isCrew && a.gunGameIndex >= this.mode.gunCount)) this.endMatch(); }
     else if (this.actors.some((a) => !a.isCrew && a.kills >= this.mode.scoreLimit)) this.endMatch();
   }
+  /** Standings while the match runs: ties go to fewer deaths, then bots ahead of the players, never the Director's plan
+   *  (that would show where a tied player is headed). The final standings use ranking(). */
+  liveRanking() {
+    if (this.mode.teams) return this.ranking();
+    const sc = this.mode.id === 'gungame' ? (a) => a.gunGameIndex || 0 : (a) => a.kills, order = new Map(this.actors.map((a, i) => [a, i]));
+    return this.actors.filter((a) => !a.isCrew).sort((a, b) => sc(b) - sc(a) || a.deaths - b.deaths || (a.isPlayer ? 1 : 0) - (b.isPlayer ? 1 : 0) || order.get(a) - order.get(b));
+  }
   ranking() { return this.actors.filter((a) => !a.isCrew).slice().sort((a, b) => this.mode.teams ? (b.score - a.score || b.kills - a.kills) : this.director.rankSort(a, b)); }
   endMatch() {
     if (this.ended) return; this.ended = true; this.state = 'ended'; this.frozen = true; for (const h of this.players) { h.frozen = true; h.ads = false; }
@@ -316,7 +328,7 @@ export class Match {
     const places = this.players.map((h) => rank.indexOf(h) + 1);
     if (this.mode.teams) { const win = this.teamScore[p.team] > this.teamScore[1 - p.team]; const draw = this.teamScore[p.team] === this.teamScore[1 - p.team]; result = { win, draw, place: Math.min(...places), places, teamScore: this.teamScore.slice(), plan: this.director.plan.playerWins }; }
     else { const place = Math.min(...places); result = { win: place === 1, draw: false, place, places, top3: place <= 3, plan: this.director.plan.placement }; }
-    this.endResult = { ...result, rank, mode: this.mode, bet: this.bet, log: this.director.log };
+    this.endResult = { ...result, rank, mode: this.mode, log: this.director.log };
     this.emit('end', this.endResult);
   }
   dispose() { for (const h of this.players) if (h.view) h.view.dispose(); if (this.split && this.engine.setViews) this.engine.setViews(null); for (const a of this.actors) a.dispose(); this.projectiles.clear(); this.fx.clear(); for (const c of this.cars) this.scene.remove(c.mesh); if (this.heli) this.scene.remove(this.heli.mesh); this.scene.remove(this.map.group); }

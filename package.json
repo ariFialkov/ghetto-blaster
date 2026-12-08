@@ -13,9 +13,12 @@
   },
   "dependencies": {
     "@fontsource/anton": "^5.3.0",
+    "@rollerz/framework": "^0.2.1",
     "three": "^0.170.0"
   },
   "devDependencies": {
+    "@rollerz/ragency": "^0.1.0",
+    "@rollerz/sdk": "^0.2.1",
     "vite": "^6.0.3"
   }
 }

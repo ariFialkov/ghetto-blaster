@@ -1,15 +1,16 @@
 // Procedural sound effects via WebAudio. No audio files required.
-let ctx = null, master = null, enabled = true, volume = 0.8;
+let ctx = null, master = null, enabled = true, volume = 0.8, muted = false; // muted: the platform's mute button
 const noiseBuffers = {};
 
 export function initAudio() {
   if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
   try {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
-    master = ctx.createGain(); master.gain.value = volume; master.connect(ctx.destination);
+    master = ctx.createGain(); master.gain.value = muted ? 0 : volume; master.connect(ctx.destination);
   } catch (e) { ctx = null; }
 }
-export function setVolume(v) { volume = v; if (master) master.gain.value = v; }
+export function setVolume(v) { volume = v; if (master) master.gain.value = muted ? 0 : v; }
+export function setMuted(m) { muted = !!m; if (master) master.gain.value = muted ? 0 : volume; }
 export function setEnabled(v) { enabled = v; }
 
 function noiseBuf(len = 1) {

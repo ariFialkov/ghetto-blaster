@@ -101,7 +101,7 @@ export class HUD {
     this.$('eq-tactical').innerHTML = `<b>${et.def.passive ? '●' : et.count}</b>${et.def.name}`; this.$('eq-tactical').classList.toggle('empty', et.count === 0 && !et.def.passive); this.$('eq-tactical').classList.toggle('hidden', et.def.id === 'none');
     const rem = Math.max(0, m.mode.timeLimit - m.elapsed); this.$('hud-timer').textContent = m.state === 'pregame' ? `STARTS IN ${Math.ceil(m.pregameT)}` : fmt(rem);
     if (m.mode.teams) this.$('hud-score').innerHTML = `<span class="t0">${m.teamScore[p.team]}</span><span class="sep">◀</span><span class="t1">${m.teamScore[1 - p.team]}</span>`;
-    else { const rank = m.ranking(); const i = rank.indexOf(p); const lead = rank[0]; const score = m.mode.id === 'gungame' ? (a) => a.gunGameIndex : (a) => a.kills; this.$('hud-score').innerHTML = `<span class="me">#${i + 1}</span><span class="sep">YOU ${score(p)}</span><span class="sep">·</span><span>${lead === p ? (rank[1] ? rank[1].name + ' ' + score(rank[1]) : '') : lead.name + ' ' + score(lead)}</span>`; }
+    else { const rank = m.liveRanking(); const i = rank.indexOf(p); const lead = rank[0]; const score = m.mode.id === 'gungame' ? (a) => a.gunGameIndex : (a) => a.kills; this.$('hud-score').innerHTML = `<span class="me">#${i + 1}</span><span class="sep">YOU ${score(p)}</span><span class="sep">·</span><span>${lead === p ? (rank[1] ? rank[1].name + ' ' + score(rank[1]) : '') : lead.name + ' ' + score(lead)}</span>`; }
     this.$('hud-objective').textContent = m.mode.teams ? `FIRST TO ${m.mode.scoreLimit}` : m.mode.id === 'gungame' ? `FIRST THROUGH ${m.mode.gunCount} GUNS` : `FIRST TO ${m.mode.scoreLimit} KILLS`;
     this.$('btn-loadout').classList.toggle('hidden', m.state !== 'pregame');
     // killfeed
